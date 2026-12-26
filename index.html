@@ -50,16 +50,21 @@
   <h1>Browserangaben vergleichen</h1>
   <p>
     Die Angaben werden für den Vergleich in einem Cookie gespeichert, der nach
-    10 Minuten abläuft. Für die öffentliche IP-Adresse wird ipify.org abgefragt;
-    diese Seite überträgt keine weiteren Browserangaben an einen Server.
+    10 Minuten abläuft. Erfasst werden unter anderem öffentliche und lokale
+    IP-Adresse, Seitenaufrufzeit, angeforderte Dateien, Browser- und
+    Plattformangaben, Anzeige- und Geräteeigenschaften, URL, Verweisquelle,
+    Scroll- und Eingabeaktionen sowie verfügbare Browserfunktionen. Für die
+    öffentliche IP-Adresse wird ipify.org abgefragt.
   </p>
 
   <section id="consent" class="banner" hidden>
     <p>
       Wenn du zustimmst, speichert diese Seite die angezeigten Browser-,
-      Anzeige- und IP-Adressen für höchstens 10 Minuten in einem Cookie.
-      Danach läuft der Cookie ab. Für die öffentliche IP-Adresse kontaktiert
-      die Seite ipify.org. Du kannst den Cookie auch vorher löschen.
+      Geräte-, Seiten-, IP- und Interaktionsangaben für höchstens 10 Minuten
+      in einem Cookie. Dazu gehören eingegebene Texte und Dateinamen von
+      Datei-Auswahldialogen; Dateiinhalt wird nicht gelesen. Für die
+      öffentliche IP-Adresse kontaktiert die Seite ipify.org. Du kannst den
+      Cookie auch vorher löschen.
     </p>
     <button id="accept">Zustimmen und messen</button>
     <button id="decline">Ablehnen</button>
@@ -74,6 +79,14 @@
 
     const COOKIE_NAME = "browser_compare_v1";
     const COOKIE_SECONDS = 600; // 10 Minuten
+    const interactionState = {
+      loadedAt: new Date().toISOString(),
+      scrollPosition: "0, 0",
+      clicks: 0,
+      keyboardInputs: 0,
+      enteredTexts: [],
+      selectedFiles: []
+    };
 
     function readCookie(name) {
       const prefix = encodeURIComponent(name) + "=";
@@ -161,27 +174,128 @@
       }
     }
 
+    function getGraphicsInfo() {
+      try {
+        const canvas = document.createElement("canvas");
+        const gl = canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
+        if (!gl) return "nicht verfügbar";
+        const debug = gl.getExtension("WEBGL_debug_renderer_info");
+        return debug
+          ? `${gl.getParameter(debug.UNMASKED_VENDOR_WEBGL)} — ${gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)}`
+          : "WebGL verfügbar, keine Renderer-Details";
+      } catch {
+        return "nicht verfügbar";
+      }
+    }
+
+    function getAudioInfo() {
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContext) return "nicht unterstützt";
+      try {
+        const context = new AudioContext();
+        const info = `AudioContext verfügbar; ${context.sampleRate} Hz; Status: ${context.state}`;
+        context.close();
+        return info;
+      } catch {
+        return "nicht verfügbar";
+      }
+    }
+
+    function getRequestedResources() {
+      if (!performance.getEntriesByType) return "nicht verfügbar";
+      const resources = performance
+        .getEntriesByType("resource")
+        .map(entry => entry.name)
+        .filter(name => name !== window.location.href);
+      return resources.length ? resources.join(", ") : "Keine zusätzlich angefragten Dateien";
+    }
+
+    function getAvailableBrowserFeatures() {
+      return [
+        ["Cookies", navigator.cookieEnabled],
+        ["JavaScript", true],
+        ["Service Worker", "serviceWorker" in navigator],
+        ["WebAssembly", typeof WebAssembly !== "undefined"],
+        ["WebRTC", typeof RTCPeerConnection !== "undefined"],
+        ["WebGL", Boolean(document.createElement("canvas").getContext("webgl"))],
+        ["AudioContext", Boolean(window.AudioContext || window.webkitAudioContext)],
+        ["Geolocation", "geolocation" in navigator],
+        ["Notification", "Notification" in window],
+        ["Bluetooth", "bluetooth" in navigator],
+        ["USB", "usb" in navigator],
+        ["Sensoren", "DeviceOrientationEvent" in window || "DeviceMotionEvent" in window]
+      ].filter(([, available]) => available).map(([name]) => name).join(", ");
+    }
+
     async function collectData() {
       const [publicIp, localIps] = await Promise.all([
         fetchPublicIp(),
         collectLocalIps()
       ]);
+      const highEntropyHints = navigator.userAgentData && navigator.userAgentData.getHighEntropyValues
+        ? await navigator.userAgentData.getHighEntropyValues([
+            "platform",
+            "platformVersion",
+            "architecture",
+            "model"
+          ]).catch(() => null)
+        : null;
+      const currentUrl = new URL(window.location.href);
+      const navigationTiming = performance.getEntriesByType
+        ? performance.getEntriesByType("navigation")[0]
+        : null;
 
       return {
         "Browserkennung": navigator.userAgent || "nicht verfügbar",
+        "Browser-Version": navigator.appVersion || "nicht verfügbar",
         "Plattformangabe": navigator.platform || "nicht verfügbar",
+        "Betriebssystem-Hinweis": highEntropyHints
+          ? `${highEntropyHints.platform || "nicht verfügbar"} ${highEntropyHints.platformVersion || ""}`.trim()
+          : "nicht verfügbar",
+        "Geräte-Architektur": highEntropyHints?.architecture || "nicht verfügbar",
+        "Geräte-Modell": highEntropyHints?.model || "nicht verfügbar",
         "Bevorzugte Sprache": navigator.language || "nicht verfügbar",
         "Weitere bevorzugte Sprachen": Array.isArray(navigator.languages)
           ? navigator.languages.join(", ")
           : "nicht verfügbar",
         "Zeitzone": Intl.DateTimeFormat().resolvedOptions().timeZone || "nicht verfügbar",
         "Bildschirmgröße": `${screen.width} × ${screen.height}`,
+        "Sichtbarer Seitenbereich": `${document.documentElement.clientWidth} × ${document.documentElement.clientHeight}`,
         "Fenstergröße": `${window.innerWidth} × ${window.innerHeight}`,
         "Pixeldichte": String(window.devicePixelRatio || "nicht verfügbar"),
+        "Farbtiefe": `${screen.colorDepth || "nicht verfügbar"} Bit`,
+        "Grobe Prozessorkernzahl": navigator.hardwareConcurrency
+          ? String(navigator.hardwareConcurrency)
+          : "nicht verfügbar",
+        "Grobe Gerätespeicherangabe": navigator.deviceMemory
+          ? `${navigator.deviceMemory} GB oder weniger`
+          : "nicht verfügbar",
         "Touch-Eingabe möglich": navigator.maxTouchPoints > 0 ? "Ja" : "Nein",
         "Online-Status laut Browser": navigator.onLine ? "Online" : "Offline",
         "Öffentliche IP-Adresse": publicIp,
-        "Lokale IP-Adresse(n)": localIps
+        "Lokale IP-Adresse(n)": localIps,
+        "Zeitpunkt des Seitenaufrufs": interactionState.loadedAt,
+        "Seitenausführungszeit": navigationTiming
+          ? `${Math.round(performance.now() - navigationTiming.domInteractive)} ms seit DOM-Interaktivität`
+          : "nicht verfügbar",
+        "Angeforderte Seiten und Dateien": getRequestedResources(),
+        "Aktuelle Seiten-URL": currentUrl.href,
+        "Pfad der Seite": currentUrl.pathname,
+        "Suchparameter": currentUrl.search || "Keine",
+        "Verweisende Website": document.referrer || "Keine",
+        "Scrollposition": `${window.scrollX}, ${window.scrollY}`,
+        "Aufgezeichnete Klicks": String(interactionState.clicks),
+        "Aufgezeichnete Tastatureingaben": String(interactionState.keyboardInputs),
+        "Eingegebene Texte": interactionState.enteredTexts.length
+          ? interactionState.enteredTexts.join(" | ")
+          : "Keine",
+        "Ausgewählte Dateien": interactionState.selectedFiles.length
+          ? interactionState.selectedFiles.join(", ")
+          : "Keine",
+        "Cookies dieser Website": document.cookie || "Keine",
+        "Verfügbare Browserfunktionen": getAvailableBrowserFeatures() || "Keine erkannt",
+        "Grafikeigenschaften": getGraphicsInfo(),
+        "Audioeigenschaften": getAudioInfo()
       };
     }
 
@@ -323,6 +437,44 @@
       document.getElementById("consent").hidden = false;
       document.getElementById("status").textContent =
         "Der Vergleichs-Cookie wurde gelöscht.";
+    });
+
+    window.addEventListener("scroll", () => {
+      interactionState.scrollPosition =
+        `${window.scrollX}, ${window.scrollY}`;
+    }, { passive: true });
+
+    document.addEventListener("click", () => {
+      interactionState.clicks += 1;
+    });
+
+    document.addEventListener("keydown", event => {
+      if (event.target instanceof HTMLInputElement ||
+          event.target instanceof HTMLTextAreaElement ||
+          event.target instanceof HTMLSelectElement) {
+        interactionState.keyboardInputs += 1;
+      }
+    });
+
+    document.addEventListener("input", event => {
+      if (!(event.target instanceof HTMLInputElement) &&
+          !(event.target instanceof HTMLTextAreaElement)) return;
+      if (event.target instanceof HTMLInputElement &&
+          ["hidden", "password", "file", "checkbox", "radio"].includes(event.target.type)) return;
+
+      const text = event.target.value;
+      if (text) {
+        interactionState.enteredTexts = [text];
+      } else {
+        interactionState.enteredTexts = [];
+      }
+    });
+
+    document.addEventListener("change", event => {
+      if (!(event.target instanceof HTMLInputElement) ||
+          event.target.type !== "file") return;
+      interactionState.selectedFiles = Array.from(event.target.files || [])
+        .map(file => `${file.name} (${file.size} Bytes)`);
     });
   </script>
 </body>
