@@ -81,6 +81,15 @@
       box-shadow: 0 0 0 2px #fde68a;
     }
     .match-list { color: #166534; font-weight: 600; }
+    .resource-type {
+      display: inline-block;
+      min-width: 4rem;
+      padding: .15rem .45rem;
+      border-radius: 999px;
+      background: #e2e8f0;
+      text-align: center;
+      font-size: .85rem;
+    }
   </style>
 </head>
 <body>
@@ -134,6 +143,7 @@
       enteredTexts: [],
       selectedFiles: []
     };
+    let lastCollectedResources = [];
 
     async function openMiniBrowser(url) {
       const status = document.getElementById("browser-status");
@@ -284,13 +294,22 @@
       }
     }
 
-    function getRequestedResources() {
+    function getRequestedResourceEntries() {
       if (!performance.getEntriesByType) return "nicht verfügbar";
-      const resources = performance
+      return performance
         .getEntriesByType("resource")
-        .map(entry => entry.name)
-        .filter(name => name !== window.location.href);
-      return resources.length ? resources.join(", ") : "Keine zusätzlich angefragten Dateien";
+        .filter(entry => entry.name !== window.location.href)
+        .map(entry => ({
+          url: entry.name,
+          type: entry.initiatorType || "unbekannt"
+        }));
+    }
+
+    function getRequestedResources() {
+      const resources = getRequestedResourceEntries();
+      if (resources === "nicht verfügbar") return resources;
+      if (!resources.length) return "Keine zusätzlich angefragten Dateien";
+      return resources.map(resource => resource.url).join(", ");
     }
 
     function getAvailableBrowserFeatures() {
@@ -315,6 +334,10 @@
         fetchPublicIp(),
         collectLocalIps()
       ]);
+      const resourceEntries = getRequestedResourceEntries();
+      lastCollectedResources = Array.isArray(resourceEntries)
+        ? resourceEntries
+        : [];
       const highEntropyHints = navigator.userAgentData && navigator.userAgentData.getHighEntropyValues
         ? await navigator.userAgentData.getHighEntropyValues([
             "platform",
@@ -514,6 +537,35 @@
       return html;
     }
 
+    function showRequestedResources() {
+      if (!lastCollectedResources.length) {
+        return `
+          <h2>Angeforderte Seiten und Dateien</h2>
+          <p>Keine zusätzlich angefragten Dateien erkannt.</p>
+        `;
+      }
+
+      return `
+        <h2>Angeforderte Seiten und Dateien (${lastCollectedResources.length})</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>URL</th>
+              <th>Typ</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${lastCollectedResources.map(resource => `
+              <tr>
+                <td>${escapeHtml(resource.url)}</td>
+                <td><span class="resource-type">${escapeHtml(resource.type)}</span></td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      `;
+    }
+
     function showComparison(previous, current) {
       const keys = Object.keys(current);
       const unchanged = previous
@@ -571,6 +623,7 @@
       }
 
       html += "</tbody></table>";
+      html += showRequestedResources();
 
       if (previous) {
         const previousDate = new Date(previous.savedAt).toLocaleString();
