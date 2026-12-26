@@ -43,6 +43,16 @@
     th { background: #f5f5f5; }
     tr.match { background: #dcfce7; }
     tr.match td { border-color: #86efac; }
+    tr.partial-match { background: #fffbeb; }
+    tr.partial-match td { border-color: #fde68a; }
+    tr.no-match { background: #fee2e2; }
+    tr.no-match td { border-color: #fca5a5; }
+    .match-part {
+      background: #fde68a;
+      color: #713f12;
+      border-radius: 3px;
+      box-shadow: 0 0 0 2px #fde68a;
+    }
     .match-list { color: #166534; font-weight: 600; }
   </style>
 </head>
@@ -309,6 +319,128 @@
       })[char]);
     }
 
+    function getMatchingRanges(value, reference) {
+      const text = String(value);
+      const other = String(reference);
+      const ranges = [];
+
+      if (!text || !other || text === other) return ranges;
+
+      function isMasked(index, masked) {
+        return masked.some(([start, end]) => index >= start && index < end);
+      }
+
+      function findLongestCommonRange(maskedText, maskedOther) {
+        const left = text.toLocaleLowerCase();
+        const right = other.toLocaleLowerCase();
+        const dp = Array.from({ length: text.length + 1 }, () =>
+          new Uint32Array(other.length + 1)
+        );
+        let longest = 0;
+        let textStart = -1;
+        let otherStart = -1;
+
+        for (let i = 1; i <= text.length; i++) {
+          if (isMasked(i - 1, maskedText)) continue;
+          for (let j = 1; j <= other.length; j++) {
+            if (isMasked(j - 1, maskedOther) ||
+                left[i - 1] !== right[j - 1]) {
+              continue;
+            }
+
+            dp[i][j] = dp[i - 1][j - 1] + 1;
+            if (dp[i][j] > longest) {
+              longest = dp[i][j];
+              textStart = i - longest;
+              otherStart = j - longest;
+            }
+          }
+        }
+
+        if (longest < 3) return null;
+        return {
+          text: [textStart, textStart + longest],
+          other: [otherStart, otherStart + longest]
+        };
+      }
+
+      const textItems = new Set();
+      for (const match of text.matchAll(/[^,|;]+/g)) {
+        const item = match[0].replace(/\s+—\s+.*$/, "").trim();
+        if (item) textItems.add(item.toLocaleLowerCase());
+      }
+
+      const otherItems = new Set();
+      for (const match of other.matchAll(/[^,|;]+/g)) {
+        const item = match[0].replace(/\s+—\s+.*$/, "").trim();
+        if (item) otherItems.add(item.toLocaleLowerCase());
+      }
+
+      const matchedTextRanges = [];
+      const matchedOtherRanges = [];
+      for (const match of text.matchAll(/[^,|;]+/g)) {
+        const item = match[0].replace(/\s+—\s+.*$/, "").trim();
+        if (item.length && otherItems.has(item.toLocaleLowerCase())) {
+          const start = match.index + match[0].indexOf(item);
+          matchedTextRanges.push([start, start + item.length]);
+        }
+      }
+      for (const match of other.matchAll(/[^,|;]+/g)) {
+        const item = match[0].replace(/\s+—\s+.*$/, "").trim();
+        if (item.length && textItems.has(item.toLocaleLowerCase())) {
+          const start = match.index + match[0].indexOf(item);
+          matchedOtherRanges.push([start, start + item.length]);
+        }
+      }
+
+      ranges.push(...matchedTextRanges);
+
+      let maskedText = matchedTextRanges;
+      let maskedOther = matchedOtherRanges;
+      for (let i = 0; i < 8; i++) {
+        const match = findLongestCommonRange(maskedText, maskedOther);
+        if (!match) break;
+        if (!ranges.some(([start, end]) =>
+          match.text[0] < end && match.text[1] > start)) {
+          ranges.push(match.text);
+        }
+        maskedText = [...maskedText, match.text];
+        maskedOther = [...maskedOther, match.other];
+      }
+
+      ranges.sort((a, b) => a[0] - b[0]);
+      const merged = [];
+      for (const [start, end] of ranges) {
+        if (!merged.length || start > merged[merged.length - 1][1]) {
+          merged.push([start, end]);
+        } else {
+          merged[merged.length - 1][1] = Math.max(
+            merged[merged.length - 1][1],
+            end
+          );
+        }
+      }
+      return merged;
+    }
+
+    function highlightMatchingParts(value, reference) {
+      const text = String(value);
+      if (!reference) return escapeHtml(text);
+
+      const ranges = getMatchingRanges(text, reference);
+      if (!ranges.length) return escapeHtml(text);
+
+      let html = "";
+      let position = 0;
+      for (const [start, end] of ranges) {
+        html += escapeHtml(text.slice(position, start));
+        html += `<mark class="match-part">${escapeHtml(text.slice(start, end))}</mark>`;
+        position = end;
+      }
+      html += escapeHtml(text.slice(position));
+      return html;
+    }
+
     function showComparison(previous, current) {
       const keys = Object.keys(current);
       const unchanged = previous
@@ -316,6 +448,10 @@
         : [];
       const changed = previous
         ? keys.filter(key => previous.data[key] !== current[key])
+        : [];
+      const partial = previous
+        ? changed.filter(key =>
+            getMatchingRanges(current[key], previous.data[key]).length)
         : [];
 
       let html = `
@@ -333,12 +469,29 @@
 
       for (const key of keys) {
         const matches = previous && previous.data[key] === current[key];
+        const hasPartialMatch = previous &&
+          previous.data[key] !== current[key] &&
+          getMatchingRanges(current[key], previous.data[key]).length;
+        const hasNoMatch = previous &&
+          previous.data[key] !== current[key] &&
+          !getMatchingRanges(current[key], previous.data[key]).length;
         html += `
-          <tr${matches ? ' class="match"' : ""}>
+          <tr${matches
+            ? ' class="match"'
+            : hasPartialMatch
+              ? ' class="partial-match"'
+              : hasNoMatch
+                ? ' class="no-match"'
+                : ""}>
             <td>${escapeHtml(key)}</td>
-            <td>${escapeHtml(current[key])}</td>
+            <td>${previous
+              ? highlightMatchingParts(current[key], previous.data[key])
+              : escapeHtml(current[key])}</td>
             ${previous
-              ? `<td>${escapeHtml(previous.data[key] ?? "—")}</td>`
+              ? `<td>${highlightMatchingParts(
+                  previous.data[key] ?? "—",
+                  current[key]
+                )}</td>`
               : ""}
           </tr>
         `;
@@ -354,6 +507,11 @@
           <p class="${unchanged.length ? "match-list" : ""}">${unchanged.length
             ? unchanged.map(escapeHtml).join(", ")
             : "Keine vollständigen Übereinstimmungen."}</p>
+
+          ${partial.length ? `
+            <h2>Teilweise Übereinstimmungen</h2>
+            <p class="match-list">${partial.map(escapeHtml).join(", ")}</p>
+          ` : ""}
 
           <h2>Geänderte Angaben</h2>
           <p>${changed.length
