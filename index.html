@@ -88,7 +88,7 @@
   <section class="mini-browser" aria-labelledby="mini-browser-heading">
     <h2 id="mini-browser-heading">Kleiner Browser</h2>
     <form id="browser-form" class="browser-toolbar">
-      <input id="browser-url" type="url" aria-label="Webadresse" value="https://browser-compare.kroxenstudios.workers.dev/?target=start" required>
+      <input id="browser-url" type="url" aria-label="Ziel-Webadresse" value="https://example.com/index.html" required>
       <button type="submit">Öffnen</button>
     </form>
     <p id="browser-status" aria-live="polite">Bereit.</p>
@@ -125,6 +125,7 @@
 
     const COOKIE_NAME = "browser_compare_v1";
     const COOKIE_SECONDS = 600; // 10 Minuten
+    const COMPARE_ENDPOINT = "https://browser-compare.kroxenstudios.workers.dev/";
     const interactionState = {
       loadedAt: new Date().toISOString(),
       scrollPosition: "0, 0",
@@ -138,9 +139,10 @@
       const status = document.getElementById("browser-status");
       const frame = document.getElementById("browser-frame");
       status.textContent = "Seite wird geladen…";
+      const compareUrl = `${COMPARE_ENDPOINT}?url=${encodeURIComponent(url)}`;
 
       try {
-        const response = await fetch(url);
+        const response = await fetch(compareUrl);
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}`);
         }
