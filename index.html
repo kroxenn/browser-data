@@ -20,6 +20,33 @@
       margin: 1rem 0;
     }
 
+    .mini-browser {
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 1rem;
+      margin: 1rem 0;
+    }
+
+    .browser-toolbar {
+      display: flex;
+      gap: .5rem;
+    }
+
+    .browser-toolbar input {
+      flex: 1;
+      min-width: 0;
+      padding: .55rem .8rem;
+    }
+
+    .mini-browser iframe {
+      display: block;
+      width: 100%;
+      height: 320px;
+      margin-top: .5rem;
+      border: 1px solid #cbd5e1;
+      border-radius: 4px;
+    }
+
     button {
       padding: .55rem .8rem;
       margin: .25rem .4rem .25rem 0;
@@ -58,6 +85,15 @@
 </head>
 <body>
   <h1>Browserangaben vergleichen</h1>
+  <section class="mini-browser" aria-labelledby="mini-browser-heading">
+    <h2 id="mini-browser-heading">Kleiner Browser</h2>
+    <form id="browser-form" class="browser-toolbar">
+      <input id="browser-url" type="url" aria-label="Webadresse" value="https://browser-compare.kroxenstudios.workers.dev/?target=start" required>
+      <button type="submit">Öffnen</button>
+    </form>
+    <p id="browser-status" aria-live="polite">Bereit.</p>
+    <iframe id="browser-frame" title="Angeforderte Webseite" sandbox></iframe>
+  </section>
   <p>
     Die Angaben werden für den Vergleich in einem Cookie gespeichert, der nach
     10 Minuten abläuft. Erfasst werden unter anderem öffentliche und lokale
@@ -97,6 +133,41 @@
       enteredTexts: [],
       selectedFiles: []
     };
+
+    async function openMiniBrowser(url) {
+      const status = document.getElementById("browser-status");
+      const frame = document.getElementById("browser-frame");
+      status.textContent = "Seite wird geladen…";
+
+      try {
+        const response = await fetch(url);
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        const html = await response.text();
+        frame.srcdoc = html;
+        status.textContent = `Geladen: ${url}`;
+      } catch (error) {
+        frame.srcdoc = "";
+        const message = error instanceof Error ? error.message : String(error);
+        status.textContent = `Seite konnte nicht geladen werden: ${message}`;
+      }
+    }
+
+    document.getElementById("browser-form").addEventListener("submit", event => {
+      event.preventDefault();
+      const input = document.getElementById("browser-url");
+      if (!input.reportValidity()) return;
+      const url = new URL(input.value);
+      if (!["http:", "https:"].includes(url.protocol)) {
+        document.getElementById("browser-status").textContent =
+          "Nur HTTP- und HTTPS-Adressen werden unterstützt.";
+        return;
+      }
+      openMiniBrowser(url.href);
+    });
+
+    openMiniBrowser(document.getElementById("browser-url").value);
 
     function readCookie(name) {
       const prefix = encodeURIComponent(name) + "=";
