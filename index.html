@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Browserangaben vergleichen</title>
+  <style>
+    body {
+      font: 16px/1.5 system-ui, sans-serif;
+      max-width: 900px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      color: #222;
+    }
+
+    .banner, .status {
+      background: #f1f5f9;
+      padding: 1rem;
+      border-radius: 8px;
+      margin: 1rem 0;
+    }
+
+    button {
+      padding: .55rem .8rem;
+      margin: .25rem .4rem .25rem 0;
+      cursor: pointer;
+    }
+
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      margin: 1rem 0;
+    }
+
+    th, td {
+      border: 1px solid #ccc;
+      text-align: left;
+      padding: .55rem;
+      vertical-align: top;
+      overflow-wrap: anywhere;
+    }
+
+    th { background: #f5f5f5; }
+  </style>
+</head>
+<body>
+  <h1>Browserangaben vergleichen</h1>
+  <p>
+    Die Angaben werden für den Vergleich in einem Cookie gespeichert, der nach
+    10 Minuten abläuft. Sie werden von diesem Beispiel nicht an einen Server
+    übertragen.
+  </p>
+
+  <section id="consent" class="banner" hidden>
+    <p>
+      Wenn du zustimmst, speichert diese Seite die angezeigten Browser- und
+      Anzeigeangaben für höchstens 10 Minuten in einem Cookie. Danach läuft
+      der Cookie ab. Du kannst ihn auch vorher löschen.
+    </p>
+    <button id="accept">Zustimmen und messen</button>
+    <button id="decline">Ablehnen</button>
+  </section>
+
+  <p id="status" class="status" aria-live="polite"></p>
+  <div id="results"></div>
+  <button id="delete" hidden>Vergleichs-Cookie löschen</button>
+
+  <script>
+    "use strict";
+
+    const COOKIE_NAME = "browser_compare_v1";
+    const COOKIE_SECONDS = 600; // 10 Minuten
+
+    function readCookie(name) {
+      const prefix = encodeURIComponent(name) + "=";
+      const item = document.cookie
+        .split("; ")
+        .find(part => part.startsWith(prefix));
+
+      if (!item) return null;
+
+      try {
+        return JSON.parse(decodeURIComponent(item.slice(prefix.length)));
+      } catch {
+        return null;
+      }
+    }
+
+    function writeCookie(name, value, seconds) {
+      const secure = location.protocol === "https:" ? "; Secure" : "";
+
+      document.cookie =
+        encodeURIComponent(name) + "=" +
+        encodeURIComponent(JSON.stringify(value)) +
+        "; max-age=" + seconds +
+        "; path=/; SameSite=Lax" + secure;
+    }
+
+    function deleteCookie(name) {
+      document.cookie =
+        encodeURIComponent(name) +
+        "=; max-age=0; path=/; SameSite=Lax";
+    }
+
+    function collectData() {
+      return {
+        "Browserkennung": navigator.userAgent || "nicht verfügbar",
+        "Plattformangabe": navigator.platform || "nicht verfügbar",
+        "Bevorzugte Sprache": navigator.language || "nicht verfügbar",
+        "Weitere bevorzugte Sprachen": Array.isArray(navigator.languages)
+          ? navigator.languages.join(", ")
+          : "nicht verfügbar",
+        "Zeitzone": Intl.DateTimeFormat().resolvedOptions().timeZone || "nicht verfügbar",
+        "Bildschirmgröße": `${screen.width} × ${screen.height}`,
+        "Fenstergröße": `${window.innerWidth} × ${window.innerHeight}`,
+        "Pixeldichte": String(window.devicePixelRatio || "nicht verfügbar"),
+        "Touch-Eingabe möglich": navigator.maxTouchPoints > 0 ? "Ja" : "Nein",
+        "Online-Status laut Browser": navigator.onLine ? "Online" : "Offline"
+      };
+    }
+
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, char => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+      })[char]);
+    }
+
+    function showComparison(previous, current) {
+      const keys = Object.keys(current);
+      const unchanged = previous
+        ? keys.filter(key => previous.data[key] === current[key])
+        : [];
+      const changed = previous
+        ? keys.filter(key => previous.data[key] !== current[key])
+        : [];
+
+      let html = `
+        <h2>Aktuelle Angaben</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Angabe</th>
+              <th>Jetzt</th>
+              ${previous ? "<th>Vorheriger Stand</th>" : ""}
+            </tr>
+          </thead>
+          <tbody>
+      `;
+
+      for (const key of keys) {
+        html += `
+          <tr>
+            <td>${escapeHtml(key)}</td>
+            <td>${escapeHtml(current[key])}</td>
+            ${previous
+              ? `<td>${escapeHtml(previous.data[key] ?? "—")}</td>`
+              : ""}
+          </tr>
+        `;
+      }
+
+      html += "</tbody></table>";
+
+      if (previous) {
+        const previousDate = new Date(previous.savedAt).toLocaleString();
+
+        html += `
+          <h2>Übereinstimmungen</h2>
+          <p>${unchanged.length
+            ? unchanged.map(escapeHtml).join(", ")
+            : "Keine vollständigen Übereinstimmungen."}</p>
+
+          <h2>Geänderte Angaben</h2>
+          <p>${changed.length
+            ? changed.map(escapeHtml).join(", ")
+            : "Keine Änderungen erkannt."}</p>
+
+          <p>Vorheriger Stand: ${escapeHtml(previousDate)}</p>
+        `;
+      } else {
+        html += `
+          <p>
+            Es gibt keinen noch gültigen früheren Stand. Beim nächsten Aufruf
+            innerhalb von 10 Minuten kann ein Vergleich angezeigt werden.
+          </p>
+        `;
+      }
+
+      document.getElementById("results").innerHTML = html;
+    }
+
+    function saveCurrentComparison() {
+      const current = collectData();
+      const previous = readCookie(COOKIE_NAME);
+
+      // Erst vergleichen, dann den Cookie mit dem aktuellen Stand erneuern.
+      showComparison(previous, current);
+
+      writeCookie(COOKIE_NAME, {
+        savedAt: new Date().toISOString(),
+        data: current
+      }, COOKIE_SECONDS);
+
+      document.getElementById("consent").hidden = true;
+      document.getElementById("delete").hidden = false;
+
+      document.getElementById("status").textContent = previous
+        ? "Verglichen. Der Cookie wurde mit dem aktuellen Stand erneuert und läuft in 10 Minuten ab."
+        : "Erster Stand gespeichert. Ein Vergleich ist bei einem weiteren Aufruf innerhalb von 10 Minuten möglich.";
+    }
+
+    const savedData = readCookie(COOKIE_NAME);
+
+    if (savedData) {
+      const current = collectData();
+
+      // Der gespeicherte Stand wird vor dem Erneuern angezeigt.
+      showComparison(savedData, current);
+
+      writeCookie(COOKIE_NAME, {
+        savedAt: new Date().toISOString(),
+        data: current
+      }, COOKIE_SECONDS);
+
+      document.getElementById("status").textContent =
+        "Ein gültiger gespeicherter Stand wurde gefunden und verglichen. Der Cookie wurde erneuert.";
+      document.getElementById("delete").hidden = false;
+    } else {
+      document.getElementById("consent").hidden = false;
+      document.getElementById("status").textContent =
+        "Bitte stimme zu, wenn du den Vergleichs-Cookie verwenden möchtest.";
+    }
+
+    document.getElementById("accept").addEventListener("click", saveCurrentComparison);
+
+    document.getElementById("decline").addEventListener("click", () => {
+      document.getElementById("consent").hidden = true;
+      document.getElementById("status").textContent =
+        "Abgelehnt: Es wurde kein Vergleichs-Cookie gesetzt.";
+    });
+
+    document.getElementById("delete").addEventListener("click", () => {
+      deleteCookie(COOKIE_NAME);
+      document.getElementById("results").replaceChildren();
+      document.getElementById("delete").hidden = true;
+      document.getElementById("consent").hidden = false;
+      document.getElementById("status").textContent =
+        "Der Vergleichs-Cookie wurde gelöscht.";
+    });
+  </script>
+</body>
+</html>
